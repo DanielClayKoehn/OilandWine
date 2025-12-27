@@ -1,0 +1,108 @@
+import express from "express";
+import multer from "multer";
+import fs from "fs";
+import path from "path";
+
+const app = express();
+const PORT = process.env.PORT || 3000;
+
+/* =========================
+   STATIC FILES
+   ========================= */
+app.use(express.static("public"));
+app.use(express.json());
+
+/* =========================
+   ENSURE UPLOAD DIRECTORIES
+   ========================= */
+const uploadRoot = "uploads";
+const pages = ["poems", "writings", "quotes", "songs"];
+
+if (!fs.existsSync(uploadRoot)) {
+  fs.mkdirSync(uploadRoot);
+}
+
+pages.forEach(page => {
+  const dir = path.join(uploadRoot, page);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+});
+
+/* =========================
+   MULTER CONFIG
+   ========================= */
+const storage = multer.diskStorage({
+  destination: (req, file, cb) => {
+    const page = req.body.page;
+    const safePage = pages.includes(page) ? page : "poems";
+    cb(null, path.join(uploadRoot, safePage));
+  },
+  filename: (req, file, cb) => {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const safeName = file.originalname.replace(/[^a-zA-Z0-9._-]/g, "_");
+    cb(null, `${timestamp}_${safeName}`);
+  }
+});
+
+const upload = multer({
+  storage,
+  limits: { fileSize: 10 * 1024 * 1024 }, // 10MB
+  fileFilter: (req, file, cb) => {
+    const isPdf =
+      file.mimetype === "application/pdf" ||
+      file.originalname.toLowerCase().endsWith(".pdf");
+
+    if (!isPdf) {
+      cb(new Error("Only PDF files are allowed"));
+    } else {
+      cb(null, true);
+    }
+  }
+});
+
+/* =========================
+   UPLOAD ENDPOINT
+   ========================= */
+app.post("/api/upload", upload.single("file"), (req, res) => {
+  const { page, name, text } = req.body;
+
+  if (!pages.includes(page)) {
+    return res.status(400).json({ error: "Invalid page" });
+  }
+
+  if (!text && !req.file) {
+    return res.status(400).json({ error: "No content submitted" });
+  }
+
+  // Save text submissions
+  if (text) {
+    const timestamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const filename = `${timestamp}_submission.txt`;
+    const filepath = path.join(uploadRoot, page, filename);
+
+    const content =
+      `Page: ${page}\n` +
+      `Name: ${name || "Anonymous"}\n` +
+      `Date: ${new Date().toString()}\n\n` +
+      text;
+
+    fs.writeFileSync(filepath, content, "utf8");
+  }
+
+  res.json({ success: true });
+});
+
+/* =========================
+   ERROR HANDLER
+   ========================= */
+app.use((err, req, res, next) => {
+  res.status(400).json({ error: err.message || "Upload failed" });
+});
+
+/* =========================
+   START SERVER
+   ========================= */
+app.listen(PORT, () => {
+  console.log(`Oil & Wine running at http://localhost:${PORT}`);
+});
